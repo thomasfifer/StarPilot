@@ -151,3 +151,16 @@ def test_lkas_unmapped_follows_the_acc_main():
   assert not step(card, available=False, lka=True)
   assert step(card, available=True, lka=False)
   assert not step(card, available=False, lka=False)
+
+
+def test_pandad_policy_header_matches_the_python_profile():
+  # pandad compiles aol_policy.h: if its params drift from native_profile_supported, pandad never
+  # publishes aolSafetyWire for the missing layout and selfdrived reports commIssue on every engage.
+  import re
+  from pathlib import Path
+  header = (Path(aol.__file__).parent / 'aol_policy.h').read_text()
+  match = re.search(r'volvo_aol_param\(uint16_t param\) \{(.*?)\}', header, re.S)
+  assert match is not None
+  body = match.group(1)
+  model = int(structs.CarParams.SafetyModel.volvo)
+  assert {int(p) for p in re.findall(r'param == (\d+)U', body)} == {p for p in range(16) if aol.native_profile_supported(model, p)}
