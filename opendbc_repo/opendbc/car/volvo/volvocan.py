@@ -44,6 +44,7 @@ def create_lca_message(packer, msg_lca: dict, authority_pos: float, authority_ne
   values = msg_lca | {
     'NEW_SIGNAL_1': 3,
     'LCA_ENABLE_INV': 0,
+    'LKA_INACTIVE': 7, # suppress LKA
     'LANE_KEEP_ACTIVE_INV': 3,
     'RIGHT_TORQUE_AUTHORITY': round(authority_pos),
     'LEFT_TORQUE_AUTHORITY': round(authority_neg),
@@ -64,6 +65,8 @@ def create_lca_3_message(packer, msg_lca_3: dict):
   values = msg_lca_3 | {
     'LCA_ACCEPT_COMMANDS_RELATED': 15,
     'LCA_ACCEPT_COMMANDS_INV': 0,
+    'LKA_ACTIVE': 0, # suppress LKA
+    'LKA_MODE': 0, # suppress LKA
   }
   return packer.make_can_msg('LCA_3', 2, values)
 
