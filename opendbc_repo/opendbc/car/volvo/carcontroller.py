@@ -118,7 +118,8 @@ class CarController(CarControllerBase):
         CS.out.steeringAngleDeg - CarControllerParams.C1_ANGLE_ERROR,
         CS.out.steeringAngleDeg + CarControllerParams.C1_ANGLE_ERROR,
       ))
-      apply_angle = apply_std_steer_angle_limits(desired_angle, self.apply_angle_last, CS.out.vEgoRaw, CS.out.steeringAngleDeg, lat_active, CarControllerParams.C1_ANGLE_LIMITS)
+      apply_angle = apply_std_steer_angle_limits(desired_angle, self.apply_angle_last, CS.out.vEgoRaw, CS.out.steeringAngleDeg,
+                                                 lat_active, CarControllerParams.C1_ANGLE_LIMITS)
 
       can_sends.append(create_c1_pscm_message(self.packer, CS.c1_msg_pscm))
       can_sends.append(create_c1_steering_control(self.packer, apply_angle, lat_active))

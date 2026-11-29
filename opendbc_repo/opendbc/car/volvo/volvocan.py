@@ -67,6 +67,7 @@ def create_lca_3_message(packer, msg_lca_3: dict):
     'LCA_ACCEPT_COMMANDS_INV': 0,
     'LKA_ACTIVE': 0, # suppress LKA
     'LKA_MODE': 0, # suppress LKA
+    'LKA_INACTIVE': 1, # suppress LKA
   }
   return packer.make_can_msg('LCA_3', 2, values)
 
@@ -100,5 +101,8 @@ def create_pscm_related_message(packer, msg_pscm_related: dict, stock_lca_engage
 
 def create_lca_4_message(packer, msg_lca_4: dict):
   """LCA_4 (0x90) - hold LCA_ENABLE at 3 so PSCM thinks Pilot Assist is on and accepts LCA commands"""
-  values = msg_lca_4 | {'LCA_ENABLE': 3}
+  values = msg_lca_4 | {
+    'LCA_ENABLE': 3,
+    'LKA_ACTIVE': 0, # suppress LKA
+  }
   return packer.make_can_msg('LCA_4', 2, values)
