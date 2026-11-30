@@ -16,7 +16,7 @@ STOCK = {
   'polestar_lka': {LCA: bytes.fromhex('c08c000017ff93f0'), LCA_3: bytes.fromhex('7f9583afc977c186')},
   # LKA_STATE/LKA_STATE_2 back at idle values, but the rack was still steering to LCA_STEER
   'polestar_lka_late': {LCA: bytes.fromhex('c08c000015c0c5f0'), LCA_3: bytes.fromhex('7ffe24516a18c180')},
-  # S60: LCA's LKA_INACTIVE stays 7; LCA_3 LKA_INACTIVE and LCA_4 LKA_ACTIVE flip.
+  # An LKA_STATE 31 intervention: LCA's LKA_INACTIVE stays 7; LCA_3 LKA_INACTIVE and LCA_4 LKA_ACTIVE flip.
   # With only LCA_3 LKA_ACTIVE/LKA_MODE pinned, the rack still reported LKA (LCA_ENABLED_ECHO 5)
   's60_idle': {LCA: bytes.fromhex('c8003800fbc00cf0'), LCA_3: bytes.fromhex('00fee4880474c180'),
                LCA_4: bytes.fromhex('25ccff65fc8bdc6f'), LCA_2: bytes.fromhex('1808a10000b76a00')},
@@ -110,7 +110,7 @@ def test_pins_match_stock_outside_an_intervention():
     assert all(_pinned(addr, data) for addr, data in STOCK[case].items() if addr in PINNED)
   for case in ('polestar_lka', 'polestar_lka_late'):
     assert not _pinned(LCA, STOCK[case][LCA]) and not _pinned(LCA_3, STOCK[case][LCA_3])
-  # The S60 leaves LCA's LKA_INACTIVE alone; LCA_3 and LCA_4 carry its intervention
+  # An LKA_STATE 31 intervention leaves LCA's LKA_INACTIVE alone; LCA_3 and LCA_4 carry it
   s60 = STOCK['s60_lka']
   assert _pinned(LCA, s60[LCA])
   assert not _pinned(LCA_3, s60[LCA_3]) and _decode(LCA_3, s60[LCA_3])['LKA_INACTIVE'] == 0

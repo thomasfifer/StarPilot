@@ -169,6 +169,16 @@ static int volvo_replaced_msg_index(uint32_t addr) {
   return index;
 }
 
+// openpilot's replacement for this address went out within its timeout, so the stock frame is blocked
+static bool volvo_replaced_active(int index) {
+  bool active = false;
+  if ((index >= 0) && volvo_replaced_tx_seen[index]) {
+    const uint32_t elapsed = safety_get_ts_elapsed(microsecond_timer_get(), volvo_replaced_tx_ts[index]);
+    active = elapsed <= VOLVO_REPLACED_MSGS[index].timeout_us;
+  }
+  return active;
+}
+
 // Big-endian field whose high bits sit in data[byte] (under high_mask) and low byte in data[byte + 1].
 static int volvo_be_masked(const CANPacket_t *msg, uint8_t byte, uint32_t high_mask) {
   const uint32_t raw = (((uint32_t)msg->data[byte] & high_mask) << 8U) | (uint32_t)msg->data[byte + 1U];
@@ -276,6 +286,12 @@ static bool volvo_cma_tx_hook(const CANPacket_t *msg) {
   // LCA frame also contains an angle-shaped field, but the imported controller
   // deliberately leaves that field at the observed vehicle value.
   if (msg->addr == VOLVO_LCA_5) {
+    // openpilot sends no LCA_5 while it isn't steering, so desired_angle_last still holds the
+    // last command of the previous steering session. While the stock LCA_5 owns the rack, a
+    // new session starts from the measured angle, as it would with controls not allowed.
+    if (!volvo_replaced_active(volvo_replaced_msg_index(VOLVO_LCA_5))) {
+      desired_angle_last = SAFETY_CLAMP(angle_meas.values[0], -VOLVO_MAX_ANGLE_CAN, VOLVO_MAX_ANGLE_CAN);
+    }
     const int desired_angle = volvo_lca_5_angle(msg);
     tx &= SAFETY_ABS(desired_angle) <= VOLVO_MAX_ANGLE_CAN;
     tx &= !steer_angle_cmd_checks(desired_angle, lateral_controls_allowed(), VOLVO_ANGLE_STEERING_LIMITS);
@@ -391,9 +407,8 @@ static bool volvo_cma_fwd_hook(int bus_num, int addr) {
   if ((index >= 0) && !lateral_controls_allowed()) {
     volvo_replaced_release_all();
   }
-  if ((index >= 0) && (VOLVO_REPLACED_MSGS[index].stock_bus == bus_num) && volvo_replaced_tx_seen[index]) {
-    const uint32_t elapsed = safety_get_ts_elapsed(microsecond_timer_get(), volvo_replaced_tx_ts[index]);
-    block_msg = elapsed <= VOLVO_REPLACED_MSGS[index].timeout_us;
+  if ((index >= 0) && (VOLVO_REPLACED_MSGS[index].stock_bus == bus_num)) {
+    block_msg = volvo_replaced_active(index);
   }
 
   return block_msg;

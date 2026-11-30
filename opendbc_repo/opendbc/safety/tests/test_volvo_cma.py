@@ -200,6 +200,48 @@ class TestVolvoCMA(common.CarSafetyTest):
     self.safety.set_desired_angle_last(round(0.4 / 0.05596))
     self.assertFalse(self._tx(self._angle_cmd_msg(0.9)))
 
+  def _steer_session(self, angle, t_us):
+    """A steering session that ends at angle, after which openpilot stops sending LCA_5."""
+    self._reset_angle_measurement(angle)
+    self.safety.set_timer(t_us)
+    self.assertTrue(self._tx(self._angle_cmd_msg(angle)))
+
+  def test_new_steering_session_starts_from_the_measured_angle(self):
+    """Engaging at highway speed with the wheel 1.5 deg from where the last session ended.
+    Checked against that old command, the first frame was rejected, and every later one
+    was checked against the wheel, which the rack (following stock LCA_5) never moved toward."""
+    self.safety.set_controls_allowed(True)
+    self._reset_speed_measurement(23.5)
+    self._steer_session(0, 1_000_000)
+
+    self._reset_angle_measurement(1.5)
+    self.safety.set_timer(1_000_000 + _REPLACED_TIMEOUT_US[VOLVO_LCA_5] + 1)
+    self.assertEqual(VOLVO_PARTY_BUS, self.safety.safety_fwd_hook(VOLVO_MAIN_BUS, VOLVO_LCA_5))
+    for t_us, angle in ((1_100_000, 1.73), (1_120_000, 2.35), (1_140_000, 2.95)):
+      self.safety.set_timer(t_us)
+      self.assertTrue(self._tx(self._angle_cmd_msg(angle)), angle)
+
+  def test_new_steering_session_is_still_rate_limited_from_the_wheel(self):
+    self.safety.set_controls_allowed(True)
+    self._reset_speed_measurement(23.5)
+    self._steer_session(2.5, 1_000_000)
+
+    self._reset_angle_measurement(1.5)
+    self.safety.set_timer(1_100_000)
+    self.assertFalse(self._tx(self._angle_cmd_msg(2.5)))  # 1 deg in one frame, back at the old command
+    self.assertTrue(self._tx(self._angle_cmd_msg(1.5)))
+
+  def test_steering_session_limits_against_the_last_command_not_the_wheel(self):
+    """While openpilot's LCA_5 owns the rack the reference stays its own last command."""
+    self.safety.set_controls_allowed(True)
+    self._reset_speed_measurement(23.5)
+    self._steer_session(0, 1_000_000)
+    for t_us, angle in ((1_020_000, 0.6), (1_040_000, 1.2), (1_060_000, 1.8)):
+      self.safety.set_timer(t_us)
+      self.assertTrue(self._tx(self._angle_cmd_msg(angle)), angle)  # the wheel hasn't moved yet
+    self.safety.set_timer(1_080_000)
+    self.assertFalse(self._tx(self._angle_cmd_msg(0)))  # snapping back to the wheel is still a rate violation
+
   def test_lca_authority_is_bounded(self):
     self.safety.set_controls_allowed(True)
     valid = {
