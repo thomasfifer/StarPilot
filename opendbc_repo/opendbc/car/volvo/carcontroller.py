@@ -3,7 +3,7 @@ from collections import deque
 import numpy as np
 
 from opendbc.can.packer import CANPacker
-from opendbc.car import Bus
+from opendbc.car import Bus, DT_CTRL
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.lateral import apply_std_steer_angle_limits
 from opendbc.car.volvo.helpers import LcaAuthorityEnvelope
@@ -23,6 +23,7 @@ class CarController(CarControllerBase):
     self.c1_recovery_until = -1
     self.lca_5_angle_last = 0.0
     self.lca_auth = LcaAuthorityEnvelope()
+    self.angle_error = CarControllerParams.ANGLE_ERROR_OVERRIDE
 
   def _finish_update(self, actuators, can_sends):
     new_actuators = actuators.as_builder()
@@ -46,13 +47,18 @@ class CarController(CarControllerBase):
       )
       self.lca_5_angle_last = CS.out.steeringAngleDeg
       self.lca_auth.reset()
+      self.angle_error = CarControllerParams.ANGLE_ERROR_OVERRIDE
       return self._finish_update(actuators, [])
 
-    # Clamp commanded angle
+    # Torque-authority envelope for driver override
+    authority_pos, authority_neg = self.lca_auth.update(CS.out.steeringTorque)
+
+    # Clamp commanded angle near the wheel
+    self.angle_error = self._update_angle_error(CS.out.vEgoRaw)
     apply_angle = float(np.clip(
       actuators.steeringAngleDeg,
-      CS.out.steeringAngleDeg - CarControllerParams.ANGLE_ERROR,
-      CS.out.steeringAngleDeg + CarControllerParams.ANGLE_ERROR,
+      CS.out.steeringAngleDeg - self.angle_error,
+      CS.out.steeringAngleDeg + self.angle_error,
     ))
 
     # Rate limit
@@ -64,9 +70,6 @@ class CarController(CarControllerBase):
       CarControllerParams.ANGLE_LIMITS,
     )
     self.apply_angle_last = apply_angle
-
-    # Torque-authority envelope for driver override
-    authority_pos, authority_neg = self.lca_auth.update(CS.out.steeringTorque)
 
     frames = CS.stock_frames
     can_sends = []
@@ -87,6 +90,14 @@ class CarController(CarControllerBase):
       can_sends.append(create_lca_5_message(self.packer, self.lca_5_angle_last, msg))
 
     return self._finish_update(actuators, can_sends)
+
+  def _update_angle_error(self, v_ego):
+    """Max commanded-vs-actual angle error"""
+    P = CarControllerParams
+    if self.lca_auth.overriding:
+      return P.ANGLE_ERROR_OVERRIDE
+    limit = float(np.interp(v_ego, P.ANGLE_ERROR_BP, P.ANGLE_ERROR_V))
+    return min(limit, self.angle_error + P.ANGLE_ERROR_RAMP * DT_CTRL)
 
   def _update_c1(self, CC, CS):
     can_sends = []

@@ -20,8 +20,11 @@ def _lca_5_angle(data):
 
 
 class Drive:
-  def __init__(self, identity):
+  def __init__(self, identity, *, speed=SPEED, rack_gain=None):
+    """rack_gain: the rack moves at rack_gain deg/s per degree of error; by default at a fixed RACK_RATE."""
     self.identity = identity
+    self.speed = speed
+    self.rack_gain = rack_gain
     self.mid = CANPacker('volvo_mid_1')
     self.cp, self.ci = interface(identity)
     self.lib = libsafety_py.libsafety
@@ -36,7 +39,7 @@ class Drive:
 
   def _incoming(self):
     msgs = [m for m in sources(self.identity, frame=self.frame) if m[0] not in (0x60, 0x16, LCA_5)]
-    msgs.append(self.mid.make_can_msg('SPEED', 0, {'SPEED': round(SPEED / SPEED_TO_MS)}))
+    msgs.append(self.mid.make_can_msg('SPEED', 0, {'SPEED': round(self.speed / SPEED_TO_MS)}))
     msgs.append(self.mid.make_can_msg('PSCM', 2, {'PSCM_ANGLE_SENSOR': self.wheel}))
     if self.frame % 2 == 0:
       msgs.append(self.mid.make_can_msg('LCA_5', 0, {}))
@@ -65,7 +68,8 @@ class Drive:
 
     # The rack follows openpilot's LCA_5 until panda hands it back to stock, then holds (hands off)
     if self.rack_cmd is not None and self.frame - self.rack_cmd_frame <= REPLACED_TIMEOUT_FRAMES:
-      self.wheel += float(np.clip(self.rack_cmd - self.wheel, -RACK_RATE, RACK_RATE))
+      error = self.rack_cmd - self.wheel
+      self.wheel += error * self.rack_gain * 0.01 if self.rack_gain else float(np.clip(error, -RACK_RATE, RACK_RATE))
     self.frame += 1
 
   def run(self, frames, lat_active, target):

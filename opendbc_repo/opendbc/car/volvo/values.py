@@ -20,7 +20,10 @@ class VolvoSafetyFlags(IntFlag):
 
 
 class CarControllerParams:
-  ANGLE_ERROR = 3.0
+  ANGLE_ERROR_BP = [5., 10., 15., 20., 25.]  # Sized for about 0.7 m/s^2 of lateral accel (m/s)
+  ANGLE_ERROR_V = [20., 15., 8., 4.7, 3.]    # max commanded-vs-actual steering angle error (deg)
+  ANGLE_ERROR_OVERRIDE = 3.0  # deg while driver is turning the wheel
+  ANGLE_ERROR_RAMP = 35.0     # deg/s, ~0.5 s from the override error to the low speed table value
   LCA_AUTH_MAX = 614  # signal saturation
   LCA_AUTH_PLATEAU_COUNTER = 130  # counter-arm magnitude during sustained override
   LCA_AUTH_OVERRIDE_ENTER = 5  # trigger threshold

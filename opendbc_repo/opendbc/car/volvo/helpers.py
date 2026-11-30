@@ -231,6 +231,7 @@ class LcaAuthorityEnvelope:
     self._real_off_frames = 1000
     self._override_active = False
     self._drv_mag_filt = 0.0
+    self.overriding = False
 
   def update(self, steering_torque: float) -> tuple[float, float]:
     """Advance one frame given driver torque (openpilot convention: > 0 is pushing right)."""
@@ -262,6 +263,7 @@ class LcaAuthorityEnvelope:
       self._light_frames = max(0, self._light_frames - 1)
     light_collapse = self._light_frames > 0
     overriding = real_override or light_collapse
+    self.overriding = overriding
 
     collapse_rate = P.LCA_AUTH_COLLAPSE_RATE * max(1.0, drv_mag / float(P.LCA_AUTH_OVERRIDE_ENTER))
     step = collapse_rate * DT
