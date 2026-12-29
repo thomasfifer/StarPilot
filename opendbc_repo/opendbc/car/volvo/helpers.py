@@ -245,7 +245,7 @@ class LcaAuthorityEnvelope:
     self.overriding = False
 
   def update(self, steering_torque: float) -> tuple[float, float]:
-    """Advance one frame given driver torque (openpilot convention: > 0 is pushing right)."""
+    """Advance one frame given driver torque (> 0 is pushing right, opposite of CarState.steeringTorque)."""
     P = CarControllerParams
     DT = 0.01  # 100 Hz
     drv_mag = abs(steering_torque)

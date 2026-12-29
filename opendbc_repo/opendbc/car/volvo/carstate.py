@@ -88,7 +88,7 @@ class CarState(CarStateBase):
     ret.parkingBrake = False # TODO: add parking brake
     ret.espActive = cp_main.vl["LCA_2"]["ESC_ACTUATING"] == 1 and cp_main.vl["LCA_2"]["ESC_ELIGIBLE"] == 1
     ret.steeringAngleDeg = cp_party.vl['PSCM']['PSCM_ANGLE_SENSOR']
-    ret.steeringTorque = -cp_party.vl['DRIVER_INPUT']['STEERING_DRIVER_INPUT']  # Car right turn is negative, openpilot right turn is positive
+    ret.steeringTorque = cp_party.vl['DRIVER_INPUT']['STEERING_DRIVER_INPUT']  # left is positive, same as openpilot
     ret.steeringPressed = abs(ret.steeringTorque) > STEERING_PRESSED_THRESHOLD
     self.msg_pscm_related = cp_party.vl['PSCM_RELATED']
     rack_refusing = self.rack_monitor.update(self.lat_commanding, int(self.msg_pscm_related['LCA_ENABLED_ECHO']))

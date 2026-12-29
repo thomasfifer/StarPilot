@@ -74,7 +74,7 @@ class CarController(CarControllerBase):
       return self._finish_update(actuators, flexray_box_sends)
 
     # Torque-authority envelope for driver override
-    authority_pos, authority_neg = self.lca_auth.update(CS.out.steeringTorque)
+    authority_pos, authority_neg = self.lca_auth.update(-CS.out.steeringTorque)  # envelope expects > 0 for right
 
     # Clamp commanded angle near the wheel
     self.angle_error = self._update_angle_error(CS.out.vEgoRaw)
