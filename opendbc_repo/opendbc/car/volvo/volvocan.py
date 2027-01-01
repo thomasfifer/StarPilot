@@ -129,9 +129,13 @@ def create_asdm_message(packer, msg_asdm: dict, accel: float, bus: int, aux_a: i
   return packer.make_can_msg('ASDM', bus, values)
 
 
-RADAR_INFO_FRAME_SIGNALS = (('HAS_LEAD_VEHICLE_INV', 'LEAD_VEHICLE_SPEED', 'BLIND_SPOT_LEFT', 'BLIND_SPOT_RIGHT', 'NEW_SIGNAL_1')
-                            + tuple(f'NEW_SIGNAL_{i}' for i in range(4, 16))
-                            + tuple(f'FORWARDED_BITS_{i}' for i in range(1, 18)))
+ASDM_2_SIGNALS = ('ACCEL_DECEL_REQUEST', 'ACCEL_DECEL_REQUEST_2') + tuple(f'FORWARDED_BITS_{i}' for i in range(1, 7))
+
+
+def create_asdm_2_message(packer, msg_asdm_2: dict, accel: float, bus: int):
+  """ASDM_2 (FlexRay 0x29) - carries the ASDM accel request twice, with no counter or checksum"""
+  values = {name: msg_asdm_2[name] for name in ASDM_2_SIGNALS} | {'ACCEL_DECEL_REQUEST': accel, 'ACCEL_DECEL_REQUEST_2': accel}
+  return packer.make_can_msg('ASDM_2', bus, values)
 
 
 # N4_I1_* and N8_I2_* are the two mux phases; only N8_I2 phase is read, so N4_I1 names carry whatever bits sit at those positions
@@ -172,11 +176,3 @@ def create_radar_info_2_n4_message(packer, msg_radar_info_2_n4: dict, bus: int, 
     _, draft, _ = packer.make_can_msg('RADAR_INFO_2', bus, values | {'N4_I1_CHECKSUM_1': 0})
     values['N4_I1_CHECKSUM_1'] = _radar_info_2_n4_checksum_1(draft[28], draft[29])
   return packer.make_can_msg('RADAR_INFO_2', bus, values)
-
-
-def create_radar_info_message(packer, msg_radar_info: dict, bus: int, lead_stopped: bool):
-  """RADAR_INFO (FlexRay 0x1F) - claims a lead vehicle"""
-  values = {name: msg_radar_info[name] for name in RADAR_INFO_FRAME_SIGNALS} | {'HAS_LEAD_VEHICLE_INV': 0}
-  if lead_stopped:
-    values['LEAD_VEHICLE_SPEED'] = 0
-  return packer.make_can_msg('RADAR_INFO', bus, values)

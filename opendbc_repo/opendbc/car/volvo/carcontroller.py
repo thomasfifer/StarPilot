@@ -8,12 +8,11 @@ from opendbc.car.flexray_box import FlexRayBoxSession
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.lateral import apply_std_steer_angle_limits
 from opendbc.car.volvo.helpers import LcaAuthorityEnvelope
-from opendbc.car.volvo.values import (CAR, FLEXRAY_ASDM, FLEXRAY_BOX_BUS, FLEXRAY_BOX_CONFIG, FLEXRAY_RADAR_INFO, FLEXRAY_RADAR_INFO_2,
+from opendbc.car.volvo.values import (CAR, FLEXRAY_ASDM, FLEXRAY_ASDM_2, FLEXRAY_BOX_BUS, FLEXRAY_BOX_CONFIG, FLEXRAY_RADAR_INFO_2,
                                       FLEXRAY_RADAR_INFO_2_N4_PAYLOAD_ID, CarControllerParams,
                                       VolvoC1PlatformConfig, VolvoFlags)
-from opendbc.car.volvo.volvocan import (create_asdm_message, create_c1_cancel, create_c1_pscm_message, create_c1_steering_control,
+from opendbc.car.volvo.volvocan import (create_asdm_2_message, create_asdm_message, create_c1_cancel, create_c1_pscm_message, create_c1_steering_control,
                                         create_lca_message, create_radar_info_2_message, create_radar_info_2_n4_message,
-                                        create_radar_info_message,
                                         create_pscm_message, create_lca_3_message, create_lca_2_message, create_lca_4_message,
                                         create_lca_5_message, create_pscm_related_message)
 
@@ -57,15 +56,18 @@ class CarController(CarControllerBase):
       self.spoof_lead = True
     return self.spoof_lead
 
+  @staticmethod
+  def _asdm_accel(CC, stock_accel: float) -> float:
+    accel = min(CC.actuators.accel, stock_accel) if CC.longActive else stock_accel # OP may only brake harder than stock ACC
+    return float(np.clip(accel, CarControllerParams.ASDM_ACCEL_MIN, CarControllerParams.ASDM_ACCEL_MAX))
+
   def _flexray_box_sends(self, CC, CS):
     if not self.flexray_box:
       return []
     sends = self.flexray_box_session.update(self.frame, CS.flexray_box_monitor, self.flexray_inject_dev)
     if (self.flexray_inject_dev and CC.enabled and not CS.out.gasPressed and CS.flexray_box_monitor.present and
         CS.msg_asdm and CS.asdm_received):
-      stock_accel = CS.msg_asdm['ASDM_ACCEL_DECEL_REQUEST']
-      accel = min(CC.actuators.accel, stock_accel) if CC.longActive else stock_accel # OP may only brake harder than stock ACC
-      accel = float(np.clip(accel, CarControllerParams.ASDM_ACCEL_MIN, CarControllerParams.ASDM_ACCEL_MAX))
+      accel = self._asdm_accel(CC, CS.msg_asdm['ASDM_ACCEL_DECEL_REQUEST'])
       #  todo tgf 12/19/26: AUX_A looks like the stock ACC's target-present flag. Force the
       #  braking-behind-a-lead value while openpilot owns the request, to test whether that keeps the car
       #  tracking it below 5 mph instead of cancelling with "no lead vehicle"
@@ -73,13 +75,13 @@ class CarController(CarControllerBase):
       msg = create_asdm_message(self.flexray_packer, CS.msg_asdm, accel, FLEXRAY_BOX_BUS, aux_a)
       self.flexray_box_session.note_payload(self.frame, CS.flexray_box_monitor, FLEXRAY_ASDM, msg[1])
       sends.append(msg)
-    spoof_lead = self._spoofing_lead(CC, CS)  # latched on every frame, not only the ones that can send
-    if (self.flexray_inject_dev and CC.enabled and CS.flexray_box_monitor.present and CS.msg_radar_info and
-        CS.radar_info_received and spoof_lead):
-      lead_stopped = CS.out.vEgo <= CarControllerParams.RADAR_SPOOF_STOPPED_SPEED
-      msg = create_radar_info_message(self.flexray_packer, CS.msg_radar_info, FLEXRAY_BOX_BUS, lead_stopped)
-      self.flexray_box_session.note_payload(self.frame, CS.flexray_box_monitor, FLEXRAY_RADAR_INFO, msg[1])
+    if (self.flexray_inject_dev and CC.enabled and not CS.out.gasPressed and CS.flexray_box_monitor.present and
+        CS.msg_asdm_2 and CS.asdm_2_received):
+      msg = create_asdm_2_message(self.flexray_packer, CS.msg_asdm_2, self._asdm_accel(CC, CS.msg_asdm_2['ACCEL_DECEL_REQUEST']),
+                                  FLEXRAY_BOX_BUS)
+      self.flexray_box_session.note_payload(self.frame, CS.flexray_box_monitor, FLEXRAY_ASDM_2, msg[1])
       sends.append(msg)
+    spoof_lead = self._spoofing_lead(CC, CS)  # latched on every frame, not only the ones that can send
     if (self.flexray_inject_dev and CC.enabled and CS.flexray_box_monitor.present and CS.msg_radar_info_2 and
         CS.radar_info_2_received and spoof_lead):
       msg = create_radar_info_2_message(self.flexray_packer, CS.msg_radar_info_2, FLEXRAY_BOX_BUS,

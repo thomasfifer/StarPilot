@@ -33,15 +33,16 @@ class CarState(CarStateBase):
       self.flexray_box_monitor = FlexRayBoxMonitor(FLEXRAY_BOX_BUS)
     self.msg_asdm = {}
     self.asdm_received = False
-    self.msg_radar_info = {}
-    self.radar_info_received = False
+    self.msg_asdm_2 = {}
+    self.asdm_2_received = False
     self.msg_radar_info_2 = {}
     self.radar_info_2_received = False  # cycle % 8 == 2
     self.msg_radar_info_2_n4 = {}
     self.radar_info_2_n4_received = False  # cycle % 4 == 1
     if self.flexray_box:
       self.radar_info_2_n4_parser = CANParser(DBC[CP.carFingerprint][Bus.adas], [('RADAR_INFO_2', float('nan'))], FLEXRAY_BOX_BUS)
-    self.flexray_frame_age = dict.fromkeys(("VCU_STATUS_0E", "VCU_STATUS_1C", "ASDM", "SWM", "LIGHTS", "RADAR_INFO", "RADAR_INFO_2"),
+    self.flexray_frame_age = dict.fromkeys(("VCU_STATUS_0E", "VCU_STATUS_1C", "ASDM", "SWM", "LIGHTS", "RADAR_INFO", "RADAR_INFO_2",
+                                            "ASDM_2"),
                                            FLEXRAY_FRAME_MAX_AGE)
     self.radar_info_2_n4_age = FLEXRAY_FRAME_MAX_AGE
     self.signal_lamps: tuple[bool, bool] | None = None # (left, right) turn signal lamp state
@@ -132,8 +133,8 @@ class CarState(CarStateBase):
       # todo tgf 12/10/26: copy-forward source for dev injection
       self.msg_asdm = dict(cp_adas.vl["ASDM"]) if fresh["ASDM"] else {}
       self.asdm_received = self.flexray_frame_age["ASDM"] == 0
-      self.msg_radar_info = dict(cp_adas.vl["RADAR_INFO"]) if fresh["RADAR_INFO"] else {}
-      self.radar_info_received = self.flexray_frame_age["RADAR_INFO"] == 0
+      self.msg_asdm_2 = dict(cp_adas.vl["ASDM_2"]) if fresh["ASDM_2"] else {}
+      self.asdm_2_received = self.flexray_frame_age["ASDM_2"] == 0
       self.msg_radar_info_2 = dict(cp_adas.vl["RADAR_INFO_2"]) if fresh["RADAR_INFO_2"] else {}
       self.radar_info_2_received = self.flexray_frame_age["RADAR_INFO_2"] == 0
       blinkers_valid = present and fresh["SWM"]
@@ -273,6 +274,7 @@ class CarState(CarStateBase):
       parsers[Bus.adas] = CANParser(DBC[CP.carFingerprint][Bus.adas], [
         ("VCU_STATUS_0E", float('nan')), ("VCU_STATUS_1C", float('nan')), ("ASDM", float('nan')), ("SWM", float('nan')),
         ("LIGHTS", float('nan')), ("RADAR_INFO", float('nan')), ("RADAR_INFO_2", float('nan')), ("CRUISE", float('nan')),
+        ("ASDM_2", float('nan')),
       ], FLEXRAY_BOX_BUS)
     else:
       parsers[Bus.pt] = CANParser(DBC[CP.carFingerprint][Bus.pt], [

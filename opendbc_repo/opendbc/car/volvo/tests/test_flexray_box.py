@@ -27,6 +27,10 @@ GENUINE_RADAR_INFO = {
   'HAS_LEAD_VEHICLE_INV': 1, 'LEAD_VEHICLE_SPEED': 42, 'NEW_SIGNAL_1': 1, 'NEW_SIGNAL_9': 0x15, 'NEW_SIGNAL_14': 0x2A,
   'FORWARDED_BITS_1': 0x5A, 'FORWARDED_BITS_8': 0x321, 'FORWARDED_BITS_14': 0x0102030405AB, 'FORWARDED_BITS_17': 0x12345678,
 }
+GENUINE_ASDM_2 = {
+  'ACCEL_DECEL_REQUEST': -50 / 128, 'ACCEL_DECEL_REQUEST_2': -50 / 128, 'FORWARDED_BITS_1': 0xC00, 'FORWARDED_BITS_2': 0x180000800000,
+  'FORWARDED_BITS_3': 0x800000202400, 'FORWARDED_BITS_6': 0x12345678,
+}
 GENUINE_RADAR_INFO_2 = {
   'N8_I2_HAS_LEAD': 0, 'N8_I2_LEAD_VEHICLE_DISTANCE': -4, 'N8_I2_DISALLOW_CRUISE': 1, 'N8_I2_NEW_SIGNAL_6': 0x2A,
   'N4_I1_LEAD_VEHICLE_DISTANCE': 0x155, 'N4_I1_CHECKSUM_1': 0x82, 'N4_I1_COUNTER': 4, 'N4_I1_CHECKSUM_2': 0x32,
@@ -50,7 +54,8 @@ def flexray_box_interface(identity, alpha=False):
 
 def flexray(name, values, cycle, source=fb.SRC_ECU):
   _, data, _ = FLEXRAY.make_can_msg(name, FLEXRAY_BOX_BUS, values)
-  frame_id = {'VCU_STATUS_0E': 14, 'VCU_STATUS_1C': 28, 'ASDM': 10, 'SWM': 20, 'LIGHTS': 30, 'RADAR_INFO': 31, 'RADAR_INFO_2': 32, 'CRUISE': 36}[name]
+  frame_id = {'VCU_STATUS_0E': 14, 'VCU_STATUS_1C': 28, 'ASDM': 10, 'SWM': 20, 'LIGHTS': 30, 'RADAR_INFO': 31, 'RADAR_INFO_2': 32, 'CRUISE': 36,
+              'ASDM_2': 41}[name]
   return fb.forward_id(source, frame_id, cycle), data, FLEXRAY_BOX_BUS
 
 
@@ -84,6 +89,8 @@ def flexray_box_sources(identity, frame, *, cruise=True, heartbeat=True, cruise_
     result.append(flexray('RADAR_INFO', GENUINE_RADAR_INFO | sides, (frame * 2) % 64, source=fb.SRC_VEHICLE))
   if radar_2 and frame % 4 == 1:
     result.append(flexray('RADAR_INFO_2', GENUINE_RADAR_INFO_2, (frame * 2) % 64, source=fb.SRC_VEHICLE))  # cycle % 8 == 2
+  if frame % 4 == 1:
+    result.append(flexray('ASDM_2', GENUINE_ASDM_2, (frame * 2) % 64, source=fb.SRC_VEHICLE))  # cycle % 8 == 2
   if radar_2_n4 is not None and frame % 2 == 0:
     result.append((fb.forward_id(fb.SRC_VEHICLE, 32, (frame * 2) % 64 + 1), radar_2_n4, FLEXRAY_BOX_BUS))
   if frame % asdm_step == 0:
@@ -506,58 +513,56 @@ def test_asdm_repack_is_byte_exact(accel):
     assert [repacked[i] for i in untouched] == [genuine[i] for i in untouched]
 
 
-def radar_info_parser():
+CRAWLING_SPEED = 3  # m/s
+
+
+def asdm_2_parser():
   from opendbc.can import CANParser
-  return CANParser('volvo_flexray_generated', [('RADAR_INFO', float('nan'))], FLEXRAY_BOX_BUS)
+  return CANParser('volvo_flexray_generated', [('ASDM_2', float('nan'))], FLEXRAY_BOX_BUS)
 
 
-# m/s, either side of CarControllerParams.RADAR_SPOOF_STOPPED_SPEED (10 mph)
-CRAWLING_SPEED, ROAD_SPEED = 3, 8
-
-
-@pytest.mark.parametrize('speed, stopped', ((CRAWLING_SPEED, True), (ROAD_SPEED, False)))
-def test_radar_info_claims_a_lead_while_braking(speed, stopped):
-  """While openpilot brakes under its own control, RADAR_INFO goes out claiming a lead vehicle and carrying every
-  other bit of the genuine frame. Its speed is only zeroed once the car itself is down to a crawl, see
-  carcontroller.py"""
-  cp, ci = flexray_box_interface('POLESTAR_2', alpha=True)
-  lib = start_safety(cp)
-  states, _ = run(ci, lib, car_control(enabled=False), 40, speed=speed)
-  assert (states[-1].vEgo <= CarControllerParams.RADAR_SPOOF_STOPPED_SPEED) == stopped
-  cc = car_control()
-  cc.longActive = True
-  cc.actuators.accel = -2.0
-  _, sent = run(ci, lib, cc, 20, start=40, speed=speed)
-  radar = [m for m in sent if m[0] == 31]
-  assert len(radar) == 20  # one payload per genuine frame, 100 Hz
-  _, genuine, _ = FLEXRAY.make_can_msg('RADAR_INFO', FLEXRAY_BOX_BUS, GENUINE_RADAR_INFO)
-  expected_speed = 0 if stopped else GENUINE_RADAR_INFO['LEAD_VEHICLE_SPEED']
-  parser = radar_info_parser()
-  for _, data, bus in radar:
-    assert bus == FLEXRAY_BOX_BUS
-    parser.update([(1, [(31, data, FLEXRAY_BOX_BUS)])])
-    assert parser.vl['RADAR_INFO']['HAS_LEAD_VEHICLE_INV'] == 0
-    assert parser.vl['RADAR_INFO']['LEAD_VEHICLE_SPEED'] == expected_speed
-    # only the two lead signals change: they live in bytes 2 and 3
-    assert [data[i] for i in range(32) if i not in (2, 3)] == [genuine[i] for i in range(32) if i not in (2, 3)]
-    assert data[2] == genuine[2] & ~0x01
-    assert data[3] == (genuine[3] & ~0x7F if stopped else genuine[3])
-
-
-@pytest.mark.parametrize('long_active, accel', ((True, 0.0), (True, 1.0), (False, -2.0)))
-def test_radar_info_left_alone_unless_braking(long_active, accel):
-  """Nothing is sent unless openpilot is braking under its own control, so the FlexRay box relays the genuine frame"""
+@pytest.mark.parametrize('long_active, op_accel, expected', ((True, -2.0, -2.0), (True, 1.5, -50 / 128), (False, -2.0, -50 / 128)))
+def test_asdm_2_carries_the_asdm_request_in_both_copies(long_active, op_accel, expected):
   cp, ci = flexray_box_interface('POLESTAR_2', alpha=True)
   lib = start_safety(cp)
   run(ci, lib, car_control(enabled=False), 20)
   cc = car_control()
   cc.longActive = long_active
-  cc.actuators.accel = accel
+  cc.actuators.accel = op_accel
   _, sent = run(ci, lib, cc, 20, start=20)
-  assert not any(m[0] == 31 for m in sent)
+  asdm_2 = [m for m in sent if m[0] == 41]
+  assert len(asdm_2) == 5  # one payload per genuine frame, 25 Hz
+  _, genuine, _ = FLEXRAY.make_can_msg('ASDM_2', FLEXRAY_BOX_BUS, GENUINE_ASDM_2)
+  parser = asdm_2_parser()
+  for _, data, bus in asdm_2:
+    assert bus == FLEXRAY_BOX_BUS
+    parser.update([(1, [(41, data, FLEXRAY_BOX_BUS)])])
+    assert parser.vl['ASDM_2']['ACCEL_DECEL_REQUEST'] == expected
+    assert parser.vl['ASDM_2']['ACCEL_DECEL_REQUEST_2'] == expected
+    assert data[3:] == genuine[3:]
 
 
-def test_radar_info_spoof_latches_through_accel_blips():
+def test_asdm_2_left_alone_without_engagement_or_with_gas():
+  cp, ci = flexray_box_interface('POLESTAR_2', alpha=True)
+  lib = start_safety(cp)
+  _, sent = run(ci, lib, car_control(enabled=False), 20)
+  assert not any(m[0] == 41 for m in sent)
+  _, sent = run(ci, lib, car_control(), 20, start=20, pedal=20)
+  assert not any(m[0] == 41 for m in sent)
+
+
+@pytest.mark.parametrize('accel', (0.0, -1.5, -3.5, 2.0, 0.0078125))
+def test_asdm_2_repack_is_byte_exact(accel):
+  from opendbc.car.volvo.volvocan import create_asdm_2_message
+  parser = asdm_2_parser()
+  for genuine in (bytes(range(32)), bytes(range(255, 223, -1)), bytes(32), b'\xff' * 32):
+    parser.update([(1, [(41, genuine, FLEXRAY_BOX_BUS)])])
+    _, repacked, _ = create_asdm_2_message(FLEXRAY, dict(parser.vl['ASDM_2']), accel, FLEXRAY_BOX_BUS)
+    raw = round(accel * 128) & 0x3FF
+    assert bytes(repacked) == ((raw << 14) | (raw << 4) | (genuine[2] & 0x0F)).to_bytes(3, 'big') + genuine[3:]
+
+
+def test_lead_spoof_latches_through_accel_blips():
   """The claim holds through a small positive blip, and clears once openpilot really pulls away"""
   cp, ci = flexray_box_interface('POLESTAR_2', alpha=True)
   lib = start_safety(cp)
@@ -569,23 +574,7 @@ def test_radar_info_spoof_latches_through_accel_blips():
     cc.actuators.accel = accel
     _, sent = run(ci, lib, cc, 10, start=frame)
     frame += 10
-    assert any(m[0] == 31 for m in sent) == want, accel
-
-
-def test_radar_info_repack_is_byte_exact():
-  """The injected frame is rebuilt from the parsed signals, so the packed signals must tile frame 31 exactly:
-  anything missing would go out as zeroed bits"""
-  from opendbc.car.volvo.volvocan import create_radar_info_message
-  parser = radar_info_parser()
-  for genuine in (bytes(range(32)), bytes(range(255, 223, -1)), bytes(32), b'\xff' * 32):
-    for lead_stopped in (True, False):
-      parser.update([(1, [(31, genuine, FLEXRAY_BOX_BUS)])])
-      _, repacked, _ = create_radar_info_message(FLEXRAY, dict(parser.vl['RADAR_INFO']), FLEXRAY_BOX_BUS, lead_stopped)
-      expected = bytearray(genuine)
-      expected[2] &= ~0x01
-      if lead_stopped:
-        expected[3] &= ~0x7F
-      assert bytes(repacked) == bytes(expected)
+    assert any(m[0] == 32 for m in sent) == want, accel
 
 
 def radar_info_2_parser():
@@ -794,9 +783,9 @@ def test_logged_copies_are_not_read():
   cp, ci = flexray_box_interface('POLESTAR_2')
   for cycle in range(64):
     logged = [(fb.forward_id(fb.SRC_VEHICLE, frame_id, cycle, fb.FWD_TAG_LOG_SINGLE), bytes([0xFF] * 32), FLEXRAY_BOX_BUS)
-              for frame_id in (10, 20, 30, 31, 32, 36)]
+              for frame_id in (10, 20, 30, 31, 32, 36, 41)]
     state = ci.update([(1_000_000_000 + cycle * 5_000_000, logged)])
-  assert not (ci.CS.asdm_received or ci.CS.radar_info_received or ci.CS.radar_info_2_received or ci.CS.radar_info_2_n4_received)
+  assert not (ci.CS.asdm_received or ci.CS.asdm_2_received or ci.CS.radar_info_2_received or ci.CS.radar_info_2_n4_received)
   assert not (state.leftBlinker or state.leftBlindspot or state.cruiseState.speed)
 
 
@@ -805,5 +794,7 @@ def test_every_frame_of_the_car_fits_in_the_logging_subscription():
   frame_ids = [i for i in range(1, 60) if i not in (5, 7, 9, 13, 15, 17, 23, 27, 29, 37, 42, 47, 49, 51, 53)] + \
               [69, 71, 88, 96, 97, 101, 102, 103, 104, 105, 113]
   inventory = {fb.SRC_ECU: {i: fb.InventoryEntry(i, 16, 0, fb.cycle_set(0, 0), 0) for i in frame_ids}}
+  # ASDM_2 has data only in the cycles its route already covers, so it needs no logging entry
+  inventory[fb.SRC_ECU][41] = fb.InventoryEntry(41, 16, 0, fb.cycle_set(0x07, 2), 0)
   plan = fb.plan_logging(FLEXRAY_BOX_CONFIG, inventory, FLEXRAY_BOX_CONFIG.data_rate)
-  assert len(frame_ids) == 55 and {frame_id for frame_id, _ in plan} == set(frame_ids)
+  assert len(frame_ids) == 55 and {frame_id for frame_id, _ in plan} == set(frame_ids) - {41}
